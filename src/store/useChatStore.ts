@@ -1,110 +1,85 @@
-import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
-import type { Message, Chat } from '../types';
-import {
-  receiveNotification,
-  deleteNotification,
-} from '../services/greenApi';
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import type { Message, Chat, AuthStep } from "../types";
 
 interface ChatState {
-  // ===== Авторизация =====
-  idInstance: string;
-  apiTokenInstance: string;
-  setAuth: (id: string, token: string) => void;
+  // ===== Auth =====
+  authStep: AuthStep;
+  phoneNumber: string;
+  setAuthStep: (step: AuthStep) => void;
+  setPhoneNumber: (phone: string) => void;
   logout: () => void;
 
-  // ===== Чаты =====
+  // ===== Chats =====
   chats: Record<string, Chat>;
-  messages: Record<string, Message[]>; // ключ — chatId
+  messages: Record<string, Message[]>;
   activeChat: string | null;
 
-  createChat: (chatId: string, phoneNumber: string) => void;
-  setActiveChat: (chatId: string) => void;
-  addMessage: (chatId: string, message: Message) => void;
-
-  // ===== Поллинг =====
-  isPolling: boolean;
-  pollingError: string | null;
-  startPolling: () => void;
-  stopPolling: () => void;
-
-  // Внутренняя функция обработки одного цикла поллинга
-  _pollOnce: () => Promise<void>;
+  createChat: (peerId: string, displayName: string) => void;
+  setActiveChat: (peerId: string) => void;
+  addMessage: (peerId: string, message: Message) => void;
 }
-
-// Интервал поллинга в миллисекундах
-const POLLING_INTERVAL_MS = 3000;
-
-// Ссылка на активный таймер (не в state, чтобы не вызывать ре-рендеры)
-let pollingTimer: ReturnType<typeof setInterval> | null = null;
 
 export const useChatStore = create<ChatState>()(
   persist(
     (set, get) => ({
-      // ===== Авторизация =====
-      idInstance: '',
-      apiTokenInstance: '',
-
-      setAuth: (id, token) =>
-        set({ idInstance: id, apiTokenInstance: token }),
+      // ===== Auth =====
+      authStep: "phone",
+      phoneNumber: "",
+      setAuthStep: (step) => set({ authStep: step }),
+      setPhoneNumber: (phone) => set({ phoneNumber: phone }),
 
       logout: () => {
-        // Останавливаем поллинг перед выходом
-        get().stopPolling();
+        localStorage.removeItem("telegram_session");
         set({
-          idInstance: '',
-          apiTokenInstance: '',
+          authStep: "phone",
+          phoneNumber: "",
           chats: {},
           messages: {},
           activeChat: null,
-          pollingError: null,
         });
       },
 
-      // ===== Чаты =====
+      // ===== Chats =====
       chats: {},
       messages: {},
       activeChat: null,
 
-      createChat: (chatId, phoneNumber) => {
+      createChat: (peerId, displayName) => {
         const { chats } = get();
-        if (chats[chatId]) return; // уже существует
+        if (chats[peerId]) return;
 
         set({
           chats: {
             ...chats,
-            [chatId]: { chatId, phoneNumber },
+            [peerId]: { peerId, displayName },
           },
           messages: {
             ...get().messages,
-            [chatId]: get().messages[chatId] ?? [],
+            [peerId]: get().messages[peerId] ?? [],
           },
-          activeChat: chatId,
+          activeChat: peerId,
         });
       },
 
-      setActiveChat: (chatId) => set({ activeChat: chatId }),
+      setActiveChat: (peerId) => set({ activeChat: peerId }),
 
-      addMessage: (chatId, message) => {
+      addMessage: (peerId, message) => {
         const { messages, chats } = get();
-        const existing = messages[chatId] ?? [];
+        const existing = messages[peerId] ?? [];
 
-        // Защита от дублей по id
+        // Prevent duplicates
         if (existing.some((m) => m.id === message.id)) return;
 
         const updatedMessages = {
           ...messages,
-          [chatId]: [...existing, message],
+          [peerId]: [...existing, message],
         };
 
-        // Обновляем превью чата
         const updatedChats = {
           ...chats,
-          [chatId]: {
-            ...(chats[chatId] ?? {
-              chatId,
-              phoneNumber: chatId.split('@')[0],
-            }),
+          [peerId]: {
+            ...(chats[peerId] ?? { peerId, displayName: peerId }),
             lastMessage: message.text,
             lastMessageTime: message.timestamp,
           },
@@ -112,87 +87,14 @@ export const useChatStore = create<ChatState>()(
 
         set({ messages: updatedMessages, chats: updatedChats });
       },
-
-      // ===== Поллинг =====
-      isPolling: false,
-      pollingError: null,
-
-      startPolling: () => {
-        const { isPolling, idInstance, apiTokenInstance } = get();
-        if (isPolling) return;
-        if (!idInstance || !apiTokenInstance) return;
-
-        set({ isPolling: true, pollingError: null });
-
-        pollingTimer = setInterval(() => {
-          void get()._pollOnce();
-        }, POLLING_INTERVAL_MS);
-
-        // Первый цикл сразу, не ждём 3 секунды
-        void get()._pollOnce();
-      },
-
-      stopPolling: () => {
-        if (pollingTimer) {
-          clearInterval(pollingTimer);
-          pollingTimer = null;
-        }
-        set({ isPolling: false });
-      },
-
-      _pollOnce: async () => {
-        const { idInstance, apiTokenInstance, addMessage } = get();
-        if (!idInstance || !apiTokenInstance) return;
-
-        try {
-          const notification = await receiveNotification(
-            idInstance,
-            apiTokenInstance
-          );
-
-          if (notification) {
-            const { receiptId, body } = notification;
-
-            // Обрабатываем только входящие текстовые сообщения
-            if (
-              body.typeWebhook === 'incomingMessageReceived' &&
-              body.messageData?.typeMessage === 'textMessage' &&
-              body.messageData?.textMessageData?.textMessage
-            ) {
-              const chatId = body.senderData.chatId;
-              const text = body.messageData.textMessageData.textMessage;
-
-              addMessage(chatId, {
-                id: body.idMessage,
-                chatId,
-                text,
-                timestamp: body.timestamp * 1000,
-                isOutgoing: false,
-              });
-            }
-
-            // Обязательно удаляем уведомление из очереди
-            await deleteNotification(idInstance, apiTokenInstance, receiptId);
-          }
-
-          // Если ошибок не было — сбрасываем прошлую ошибку
-          if (get().pollingError !== null) {
-            set({ pollingError: null });
-          }
-        } catch (err) {
-          const message =
-            err instanceof Error ? err.message : 'Неизвестная ошибка поллинга';
-          set({ pollingError: message });
-        }
-      },
     }),
     {
-      name: 'max-messenger-storage', // ключ в localStorage
-      // Сохраняем только учётные данные — сообщения эфемерны
+      name: "telegram-lite-storage",
       partialize: (state) => ({
-        idInstance: state.idInstance,
-        apiTokenInstance: state.apiTokenInstance,
+        authStep:
+          state.authStep === "authenticated" ? "authenticated" : state.authStep,
+        phoneNumber: state.phoneNumber,
       }),
-    }
-  )
+    },
+  ),
 );

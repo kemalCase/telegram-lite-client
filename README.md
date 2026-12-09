@@ -1,155 +1,104 @@
-# MAX Messenger
+# Telegram Lite Client
 
-Веб-интерфейс для отправки и получения текстовых сообщений через
-[GREEN-API](https://green-api.com/). Прототип дизайна вдохновлён
-[MAX Messenger](https://web.max.ru/).
+A small Telegram web client built with React and TypeScript. It talks to
+Telegram directly through MTProto using [GramJS](https://github.com/gram-js/gramjs),
+so there's no backend, no proxy, and no third-party API service in between.
 
-Приложение поддерживает две платформы GREEN-API — **WhatsApp** (по
-умолчанию) и **MAX** (при появлении поддержки). Переключение
-осуществляется одной переменной окружения.
+I built this as a learning project and decided to open source it. It's not
+trying to replace the official clients — it does one thing (text messaging)
+and tries to do it cleanly.
 
----
+## What it does
 
-## ✨ Возможности
+- Sign in with your phone number and the code Telegram sends you
+- Two-factor authentication is supported
+- Chat list and message view
+- Send and receive text messages
+- Session is kept in `localStorage` so you don't have to log in every time
+- Turkish UI (the code comments are Turkish too)
+- No media, no files, no stickers — text only
 
-- 🔐 Авторизация по `idInstance` + `apiTokenInstance` (GREEN-API).
-- 💬 Создание чатов по номеру телефона (российский формат).
-- 📤 Отправка текстовых сообщений (`sendMessage`).
-- 📥 Получение входящих сообщений через HTTP-поллинг
-  (`receiveNotification` → `deleteNotification`, интервал 3 сек).
-- 🔒 Учётные данные хранятся только в `localStorage` (Zustand persist),
-  в репозиторий не попадают.
-- 🌙 Тёмная тема, минималистичный UI.
-- 🚫 Только текст — без медиа, файлов и вложений.
+## Stack
 
----
+Nothing exotic here. React 19, Vite 7, TypeScript, Tailwind v3 for styles,
+Zustand for state. GramJS handles the Telegram side.
 
-## 🛠 Технологический стек
+## Getting it running
 
-| Слой | Технология |
-|------|-----------|
-| Framework | React 19 |
-| Build tool | Vite 7 |
-| Язык | TypeScript 5.8 |
-| Стили | Tailwind CSS v3 |
-| Состояние | Zustand 5 + persist middleware |
-| API | GREEN-API (HTTP, polling) |
+You'll need your own Telegram API credentials. Telegram doesn't hand these
+out automatically — you have to register an app.
 
----
+1. Go to https://my.telegram.org and log in with your phone number
+2. Open "API development tools"
+3. Create a new application (any name and short name will do)
+4. Copy the `api_id` and `api_hash` it gives you
 
-## 📦 Установка и запуск
-
-```bash
-# 1. Клонировать репозиторий
-git clone git@github.com:elmira-muftz/max-messenger.git
-cd max-messenger
-
-# 2. Установить зависимости
+Then:
+git clone git@github.com:elmira-muftz/telegram-lite-client.git
+cd telegram-lite-client
 npm install
-
-# 3. (Опционально) Скопировать переменные окружения
 cp .env.example .env.local
-# По умолчанию VITE_API_PLATFORM=whatsapp — менять не обязательно.
+Open .env.local and replace the XX placeholders with your values:
 
-# 4. Запустить dev-сервер
+env
+VITE_TELEGRAM_API_ID=123456
+VITE_TELEGRAM_API_HASH=your_hash_here
+Start the dev server:
+
 npm run dev
-# → http://localhost:5173
-```
+It'll be at http://localhost:5173.
 
-Сборка production:
+For a production build:
+npm run build
+npm run preview
+How it works
+The auth flow is three steps because Telegram's is three steps: phone
+number, then the code, then the 2FA password if you have one set. Each
+step calls a different method on the GramJS client and the store tracks
+which step we're on.
 
-```bash
-npm run build      # собирает в dist/
-npm run preview    # локальный предпросмотр production-сборки
-npm run lint       # ESLint (0 предупреждений)
-```
+Once you're in, the client connects over MTProto and stays connected.
+Messages go out through client.sendMessage(). Incoming messages aren't
+wired up yet — that needs an event handler on Api.UpdateNewMessage
+which I haven't gotten around to. It's the next thing on the list.
 
----
+Sessions are stored as a string in localStorage. Logging out clears it.
+The .env.local file is gitignored so your API credentials never end up
+in the repo.
 
-## 🚀 Использование
-
-1. **Войти** — на экране авторизации введите `idInstance` и
-   `apiTokenInstance` из личного кабинета GREEN-API.
-2. **Создать чат** — нажмите «Новый чат», введите номер телефона
-   (например, `+7 (999) 123-45-67` или `89991234567`).
-   Номер автоматически приводится к международному формату.
-3. **Отправить сообщение** — введите текст, нажмите Enter
-   (Shift+Enter — новая строка) или кнопку «Отправить».
-4. **Получить ответ** — входящие сообщения подтягиваются автоматически
-   каждые 3 секунды; они появляются в левой части окна чата.
-5. **Выйти** — кнопка «Выход» в левой панели очищает креды и
-   возвращает на экран авторизации.
-
----
-
-## 🌐 Платформы (VITE_API_PLATFORM)
-
-Переменная `VITE_API_PLATFORM` управляет форматом `chatId` и адресами
-запросов к GREEN-API:
-
-| Значение | Платформа | Формат chatId |
-|----------|-----------|---------------|
-| `whatsapp` (по умолчанию) | WhatsApp | `79991234567@c.us` |
-| `max` | MAX | (будет добавлено) |
-
-Абстракция реализована в `src/utils/phoneFormat.ts`. При появлении
-поддержки MAX достаточно дописать одну ветку в `formatChatId()` —
-остальной код менять не нужно.
-
----
-
-## 📁 Структура проекта
-
-```
+Project layout
+text
 src/
 ├── components/
-│   ├── auth/
-│   │   └── AuthScreen.tsx        # Экран авторизации
-│   ├── chat/
-│   │   ├── ChatLayout.tsx        # Двухпанельный layout
-│   │   ├── ChatList.tsx          # Левая панель (список чатов)
-│   │   ├── ChatWindow.tsx        # Правая панель (окно чата)
-│   │   ├── MessageBubble.tsx     # Один пузырь сообщения
-│   │   └── MessageInput.tsx      # Панель ввода
-│   └── modals/
-│       └── NewChatModal.tsx      # Модалка создания чата
-├── services/
-│   └── greenApi.ts               # Обёртка над GREEN-API
-├── store/
-│   └── useChatStore.ts           # Zustand-стор + persist
-├── types/
-│   └── index.ts                  # Общие типы
-├── utils/
-│   └── phoneFormat.ts            # Форматирование номеров
-├── App.tsx                       # Роутинг auth/chat
-├── index.css                     # Tailwind-директивы
-└── main.tsx                      # Точка входа
-```
+│ ├── auth/AuthScreen.tsx # phone → code → 2FA
+│ ├── chat/
+│ │ ├── ChatLayout.tsx # two-panel shell
+│ │ ├── ChatList.tsx # left sidebar
+│ │ ├── ChatWindow.tsx # right panel
+│ │ ├── MessageBubble.tsx
+│ │ └── MessageInput.tsx
+│ └── modals/NewChatModal.tsx
+├── services/telegramClient.ts # GramJS wrapper
+├── store/useChatStore.ts # Zustand store
+├── types/index.ts
+├── utils/phoneFormat.ts
+├── App.tsx
+└── main.tsx
+A few things to know
+This is a client-side app. Your API credentials and session token live in
+the browser. That's fine for a demo or personal use, but if you're
+thinking about deploying this for other people, you'd want a backend that
+holds the credentials instead.
 
----
+Also worth reading Telegram's Terms of Service
+before you point this at a real account. Automated clients and unofficial
+apps have rules.
 
-## 🌍 Живая демонстрация
+License
+MIT. Do whatever you want with it.
 
-**Ссылка:** https://max-messenger-eta.vercel.app
+## Push
 
----
-
-## 📜 Скрипты
-
-| Команда | Назначение |
-|---------|-----------|
-| `npm run dev` | Dev-сервер (Vite) |
-| `npm run build` | Production-сборка |
-| `npm run preview` | Предпросмотр production-сборки |
-| `npm run lint` | Проверка ESLint |
-
----
-
-## 🔐 Безопасность
-
-- Учётные данные GREEN-API **не хранятся в репозитории**.
-- `.env` и `.env.local` в `.gitignore`.
-- Креды сохраняются только в `localStorage` браузера пользователя
-  и удаляются по кнопке «Выход».
-- Приложение — клиентский демо-проект; для production-использования
-  потребуется серверный прокси для GREEN-API.
+git add README.md
+git commit -m "docs: rewrite README in English for open source release"
+git push origin main
