@@ -34,7 +34,7 @@ out automatically — you have to register an app.
 4. Copy the `api_id` and `api_hash` it gives you
 
 Then:
-git clone git@github.com:elmira-muftz/telegram-lite-client.git
+git clone git@github.com:kemalCase/telegram-lite-client.git
 cd telegram-lite-client
 npm install
 cp .env.example .env.local
